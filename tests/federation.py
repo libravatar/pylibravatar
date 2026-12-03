@@ -1,11 +1,27 @@
 import random
+from unittest.mock import patch
+
+import dns.name
 
 from libravatar import (
+    libravatar_url,
+    lookup_avatar_server,
     normalized_target,
+    parse_user_identity,
     sanitize_target,
     service_name,
     srv_hostname,
 )
+
+
+class FakeSRVRecord:
+    """Minimal stand-in for a dnspython SRV answer."""
+
+    def __init__(self, target: str, port: int) -> None:
+        self.priority = 0
+        self.weight = 0
+        self.target = dns.name.from_text(target)
+        self.port = port
 
 
 def test_sanitize_target() -> None:
@@ -302,3 +318,26 @@ def test_normalized_target() -> None:
         normalized_target([{"target": "example.org", "port": 443}], False)
         == "example.org:443"
     )
+
+
+def test_lookup_avatar_server_fqdn_target() -> None:
+    with patch("libravatar.dns.resolver.resolve") as resolve:
+        resolve.return_value = [FakeSRVRecord("avatars.example.com.", 443)]
+        assert (
+            lookup_avatar_server("example.com", True) == "avatars.example.com"
+        )
+
+        resolve.return_value = [FakeSRVRecord("avatars.example.com.", 8080)]
+        assert (
+            lookup_avatar_server("example.com", False)
+            == "avatars.example.com:8080"
+        )
+
+
+def test_federated_avatar_url_has_no_trailing_dot() -> None:
+    avatar_hash, _ = parse_user_identity("user@example.com", None)
+    with patch("libravatar.dns.resolver.resolve") as resolve:
+        resolve.return_value = [FakeSRVRecord("avatars.example.com.", 443)]
+        assert libravatar_url(email="user@example.com", https=True) == (
+            "https://avatars.example.com/avatar/%s" % avatar_hash
+        )
